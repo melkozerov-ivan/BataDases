@@ -1,0 +1,67 @@
+@echo off
+setlocal
+chcp 65001 >nul
+pushd "%~dp0" || exit /b 1
+
+set "DB=stary_nytik"
+if not defined PGHOST set "PGHOST=localhost"
+if not defined PGPORT set "PGPORT=5432"
+if not defined PGUSER set "PGUSER=postgres"
+set "PGCLIENTENCODING=UTF8"
+
+where psql.exe >nul 2>&1
+if errorlevel 1 (
+    for /d %%D in ("%ProgramFiles%\PostgreSQL\*") do if exist "%%~fD\bin\psql.exe" set "PATH=%%~fD\bin;%PATH%"
+)
+where psql.exe >nul 2>&1 || goto missing
+if not exist "Create.sql" goto missing
+if not exist "TestInsert.sql" goto missing
+
+echo Сервер %PGHOST%:%PGPORT%, пользователь %PGUSER%, база %DB%
+echo 1. Создать базу
+echo 2. Пересоздать базу и сохранить предыдущую версию
+echo 3. Выход
+choice /c 123 /n /m "Выберите режим: "
+if errorlevel 3 goto done
+if errorlevel 2 goto rebuild
+
+psql -X -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE %DB% TEMPLATE template0 ENCODING 'UTF8';" || goto failed
+set "TARGET=%DB%"
+call :load || goto failed
+goto success
+
+:rebuild
+echo Отключите учебную базу в DBeaver перед пересозданием.
+choice /c YN /n /m "Пересоздать %DB%? [Y/N] "
+if errorlevel 2 goto done
+set "TARGET=%DB%_new_%RANDOM%_%RANDOM%"
+set "BACKUP=%DB%_old_%RANDOM%_%RANDOM%"
+psql -X -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE %TARGET% TEMPLATE template0 ENCODING 'UTF8';" || goto failed
+call :load || goto pending
+psql -X -v ON_ERROR_STOP=1 -1 -d postgres -c "ALTER DATABASE %DB% RENAME TO %BACKUP%;" -c "ALTER DATABASE %TARGET% RENAME TO %DB%;" || goto pending
+echo Прежняя база сохранена под именем %BACKUP%.
+
+:success
+echo Готово. Подключитесь к %DB% в DBeaver.
+goto done
+
+:load
+psql -X -v ON_ERROR_STOP=1 -1 -d "%TARGET%" -c "SET LOCAL search_path TO public;" -f "Create.sql" -f "TestInsert.sql" -c "SELECT count(*) AS orders FROM public.customer_order;"
+exit /b %errorlevel%
+
+:missing
+echo Проверьте наличие psql.exe, Create.sql и TestInsert.sql.
+goto failed
+
+:pending
+echo Проверьте временную базу %TARGET% в DBeaver.
+:failed
+echo Ошибка. Подробности выше.
+popd
+pause
+exit /b 1
+
+:done
+popd
+pause
+exit /b 0
